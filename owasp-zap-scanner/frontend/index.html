@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>OWASP Security Scanner (Dynamic)</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; background: linear-gradient(135deg,#667eea 0%,#764ba2 100%); min-height:100vh; padding:20px; }
+    .container { max-width:1200px; margin:0 auto; }
+    header { background:white; padding:30px; border-radius:15px; box-shadow:0 5px 20px rgba(0,0,0,0.2); margin-bottom:30px; text-align:center; }
+    h1 { color:#667eea; font-size:2em; }
+    .card { background:white; padding:25px; border-radius:15px; box-shadow:0 5px 20px rgba(0,0,0,0.2); margin-bottom:20px; }
+    h2 { color:#667eea; margin-bottom:20px; padding-bottom:10px; border-bottom:3px solid #667eea; }
+    .btn { background: linear-gradient(135deg,#667eea 0%,#764ba2 100%); color:white; padding:15px 30px; border:none; border-radius:8px; font-size:1.1em; cursor:pointer; font-weight:bold; margin:5px; }
+    .btn:hover { opacity:0.9; }
+    input, select, textarea { width:100%; padding:12px; border:2px solid #ddd; border-radius:8px; font-size:1em; margin-bottom:15px; }
+    label { display:block; margin-bottom:5px; font-weight:bold; color:#333; }
+    .stats { display:grid; grid-template-columns: repeat(4,1fr); gap:15px; margin-bottom:20px; }
+    .stat-box { padding:20px; border-radius:10px; color:white; text-align:center; }
+    .stat-box h3 { font-size:2em; margin-bottom:5px; }
+    .critical { background:#991b1b; } .high { background:#ef4444; } .medium { background:#f59e0b; } .low { background:#10b981; }
+    .finding { background:#f8f9fa; padding:20px; border-radius:10px; margin-bottom:15px; border-left:5px solid; }
+    .finding.critical { border-left-color:#991b1b; background:#fee2e2; }
+    .finding.high { border-left-color:#ef4444; background:#fef2f2; }
+    .finding.medium { border-left-color:#f59e0b; background:#fef3c7; }
+    .finding.low { border-left-color:#10b981; background:#d1fae5; }
+    .badge { display:inline-block; padding:5px 15px; border-radius:20px; color:white; font-size:0.9em; font-weight:bold; margin-left:10px; }
+    .hidden { display:none; }
+    .spinner { border:4px solid #f3f3f3; border-top:4px solid #667eea; border-radius:50%; width:50px; height:50px; animation:spin 1s linear infinite; margin:20px auto; }
+    @keyframes spin { 0%{transform:rotate(0deg);}100%{transform:rotate(360deg);} }
+    .matrix { display:grid; grid-template-columns:60px repeat(5,1fr); gap:2px; background:#ddd; padding:2px; border-radius:10px; }
+    .matrix-cell { background:white; padding:15px; text-align:center; font-weight:bold; min-height:60px; display:flex; align-items:center; justify-content:center; }
+    .matrix-header { background:#667eea; color:white; }
+    .matrix-cell.clickable { cursor:pointer; color:white; }
+    @media (max-width:768px) { .stats { grid-template-columns: repeat(2,1fr); } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🛡️ OWASP Security Scanner (Dynamic)</h1>
+      <p>Automated Vulnerability Assessment & Risk Analysis — backed by OWASP ZAP (local)</p>
+    </header>
+
+    <div class="card">
+      <h2>🔍 Start Security Scan</h2>
+      <label>Target URL:</label>
+      <input type="url" id="targetUrl" value="https://testphp.vulnweb.com" placeholder="https://example.com" />
+      <button class="btn" onclick="startScan()">Start Scan</button>
+      <button class="btn" onclick="spiderTarget()">Spider (Crawl)</button>
+      <p style="margin-top:10px;color:#555;font-size:0.9em;">Proxy path: <code>/zap</code>. Make sure backend proxy is running and OWASP ZAP daemon is running at <code>http://127.0.0.1:8080</code>.</p>
+    </div>
+
+    <div id="loading" class="hidden">
+      <div class="card" style="text-align:center;">
+        <div class="spinner"></div>
+        <p id="loadingText">Scanning for vulnerabilities...</p>
+      </div>
+    </div>
+
+    <div id="results" class="hidden">
+      <div class="card">
+        <h2>📊 Summary</h2>
+        <div class="stats" id="stats"></div>
+      </div>
+
+      <div class="card">
+        <h2>🔎 Findings</h2>
+        <div id="findings"></div>
+      </div>
+
+      <div class="card">
+        <h2>📈 Risk Matrix</h2>
+        <p style="margin-bottom:15px;">Risk Score = Likelihood × Impact (Click cells to filter)</p>
+        <div class="matrix" id="matrix"></div>
+      </div>
+
+      <div style="text-align:center;">
+        <button class="btn" onclick="exportPDF()">📄 Export PDF Report</button>
+        <button class="btn" onclick="exportJSON()">💾 Export JSON</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>➕ Manual Assessment</h2>
+      <label>Vulnerability Name:</label>
+      <input type="text" id="vulnName" placeholder="e.g., SQL Injection in login form" />
+      <label>OWASP Category:</label>
+      <select id="owaspCat">
+        <option>A01: Broken Access Control</option>
+        <option>A02: Cryptographic Failures</option>
+        <option>A03: Injection</option>
+        <option>A04: Insecure Design</option>
+        <option>A05: Security Misconfiguration</option>
+        <option>A06: Vulnerable Components</option>
+        <option>A07: Authentication Failures</option>
+        <option>A08: Software & Data Integrity</option>
+        <option>A09: Logging & Monitoring Failures</option>
+        <option>A10: Server-Side Request Forgery</option>
+      </select>
+      <label>Description:</label>
+      <textarea id="vulnDesc" rows="3" placeholder="Describe the vulnerability..."></textarea>
+      <label>Likelihood (1-5):</label>
+      <select id="likelihood">
+        <option value="1">1 - Very Low</option>
+        <option value="2">2 - Low</option>
+        <option value="3">3 - Medium</option>
+        <option value="4">4 - High</option>
+        <option value="5">5 - Very High</option>
+      </select>
+      <label>Impact (1-5):</label>
+      <select id="impact">
+        <option value="1">1 - Minimal</option>
+        <option value="2">2 - Minor</option>
+        <option value="3">3 - Moderate</option>
+        <option value="4">4 - Significant</option>
+        <option value="5">5 - Catastrophic</option>
+      </select>
+      <button class="btn" onclick="addManualFinding()">Add Finding</button>
+    </div>
+  </div>
+
+  <script>
+    const PROXY_BASE = '/zap';
+    let allFindings = [];
+
+    function getRiskLevel(score) {
+      if (score >= 16) return 'critical';
+      if (score >= 10) return 'high';
+      if (score >= 5) return 'medium';
+      return 'low';
+    }
+
+    function showLoading(msg) {
+      document.getElementById('loadingText').textContent = msg || 'Working...';
+      document.getElementById('loading').classList.remove('hidden');
+      document.getElementById('results').classList.add('hidden');
+    }
+
+    function hideLoading() {
+      document.getElementById('loading').classList.add('hidden');
+      document.getElementById('results').classList.remove('hidden');
+    }
+
+    async function spiderTarget() {
+      const target = document.getElementById('targetUrl').value;
+      if (!target) { alert('Enter a target URL'); return; }
+      showLoading('Starting spider (crawler)...');
+
+      try {
+        const resp = await fetch(`${PROXY_BASE}/JSON/spider/action/scan/?url=${encodeURIComponent(target)}&recurse=true`);
+        const data = await resp.json();
+        const scanId = data.scan;
+        let progress = 0;
+        while (progress < 100) {
+          const st = await fetch(`${PROXY_BASE}/JSON/spider/view/status/?scanId=${scanId}`);
+          const stj = await st.json();
+          progress = parseInt(stj.status || 0);
+          showLoading(`Spider progress: ${progress}%`);
+          await new Promise(r => setTimeout(r, 2000));
+        }
+        alert('Spider finished. You can now run an active scan.');
+      } catch (err) {
+        console.error(err);
+        alert('Spider error: ' + err);
+      } finally {
+        hideLoading();
+      }
+    }
+
+    async function startScan() {
+      const target = document.getElementById('targetUrl').value;
+      if (!target) { alert('Please enter a valid URL.'); return; }
+
+      allFindings = [];
+      showLoading('Starting active scan...');
+
+      try {
+        const startResp = await fetch(`${PROXY_BASE}/JSON/ascan/action/scan/?url=${encodeURIComponent(target)}&recurse=true`);
+        const startData = await startResp.json();
+        const scanId = startData.scan;
+        let progress = 0;
+        while (progress < 100) {
+          const statusResp = await fetch(`${PROXY_BASE}/JSON/ascan/view/status/?scanId=${scanId}`);
+          const statusJson = await statusResp.json();
+          progress = parseInt(statusJson.status || 0);
+          showLoading(`Active scan progress: ${progress}%`);
+          await new Promise(r => setTimeout(r, 3000));
+        }
+
+        const alertsResp = await fetch(`${PROXY_BASE}/JSON/core/view/alerts/?baseurl=${encodeURIComponent(target)}&start=0&count=9999`);
+        const alertsJson = await alertsResp.json();
+        const alerts = alertsJson.alerts || [];
+
+        allFindings = alerts.map(a => {
+          const risk = (a.risk || '').toLowerCase();
+          let impact = 1, likelihood = 1;
+          if (risk === 'high') { impact = 5; likelihood = 4; }
+          else if (risk === 'medium') { impact = 3; likelihood = 3; }
+          else if (risk === 'low') { impact = 2; likelihood = 2; }
+          return {
+            name: a.alert || 'Unnamed',
+            category: a.cweid ? `CWE-${a.cweid}` : (a.pluginId || a.alert),
+            desc: (a.description || '').replace(/\r?\n/g, ' '),
+            likelihood: likelihood,
+            impact: impact,
+            mitigation: (a.solution || 'See ZAP details')
+          };
+        });
+
+        displayResults();
+      } catch (err) {
+        console.error(err);
+        alert('Error connecting to ZAP. Make sure ZAP is running in daemon/API mode and the proxy is running.');
+      } finally {
+        hideLoading();
+      }
+    }
+
+    function displayResults() {
+      const counts = { critical: 0, high: 0, medium: 0, low: 0 };
+      allFindings.forEach(f => {
+        const score = f.likelihood * f.impact;
+        const level = getRiskLevel(score);
+        counts[level]++;
+      });
+
+      document.getElementById('stats').innerHTML = `
+        <div class="stat-box critical"><h3>${counts.critical}</h3><p>Critical</p></div>
+        <div class="stat-box high"><h3>${counts.high}</h3><p>High</p></div>
+        <div class="stat-box medium"><h3>${counts.medium}</h3><p>Medium</p></div>
+        <div class="stat-box low"><h3>${counts.low}</h3><p>Low</p></div>
+      `;
+
+      let html = '';
+      allFindings.sort((a,b) => (b.likelihood*b.impact) - (a.likelihood*a.impact));
+      allFindings.forEach((f, idx) => {
+        const score = f.likelihood * f.impact;
+        const level = getRiskLevel(score);
+        html += `
+          <div class="finding ${level}">
+            <h3>${idx + 1}. ${f.name} <span class="badge ${level}">${level.toUpperCase()} (${score})</span></h3>
+            <p><strong>${f.category}</strong></p>
+            <p>${f.desc}</p>
+            <p><strong>Likelihood:</strong> ${f.likelihood}/5 | <strong>Impact:</strong> ${f.impact}/5</p>
+            <p><strong>💡 Mitigation:</strong> ${f.mitigation}</p>
+          </div>
+        `;
+      });
+
+      document.getElementById('findings').innerHTML = html;
+      generateMatrix();
+    }
+
+    function generateMatrix() {
+      let html = '<div class="matrix-cell matrix-header"></div>';
+      for (let i=1;i<=5;i++) html += `<div class="matrix-cell matrix-header">I${i}</div>`;
+      for (let l=5;l>=1;l--) {
+        html += `<div class="matrix-cell matrix-header">L${l}</div>`;
+        for (let i=1;i<=5;i++) {
+          const score = l * i;
+          const level = getRiskLevel(score);
+          const count = allFindings.filter(f => f.likelihood===l && f.impact===i).length;
+          const bg = {critical:'#991b1b', high:'#ef4444', medium:'#f59e0b', low:'#10b981'}[level];
+          html += `<div class="matrix-cell clickable" style="background:${bg}" onclick="filterMatrix(${l},${i})">${score}${count>0?'<br>(' + count + ')':''}</div>`;
+        }
+      }
+      document.getElementById('matrix').innerHTML = html;
+    }
+
+    function filterMatrix(l, i) {
+      const filtered = allFindings.filter(f => f.likelihood===l && f.impact===i);
+      if (filtered.length === 0) { alert('No findings in this cell'); return; }
+      const html = filtered.map((f, idx) => {
+        const score = f.likelihood * f.impact;
+        const level = getRiskLevel(score);
+        return `
+          <div class="finding ${level}">
+            <h3>${idx+1}. ${f.name} <span class="badge ${level}">${level.toUpperCase()} (${score})</span></h3>
+            <p><strong>${f.category}</strong></p>
+            <p>${f.desc}</p>
+            <p><strong>Likelihood:</strong> ${f.likelihood}/5 | <strong>Impact:</strong> ${f.impact}/5</p>
+            <p><strong>💡 Mitigation:</strong> ${f.mitigation}</p>
+          </div>
+        `;
+      }).join('');
+      document.getElementById('findings').innerHTML = html;
+    }
+
+    function addManualFinding() {
+      const name = document.getElementById('vulnName').value;
+      const category = document.getElementById('owaspCat').value;
+      const desc = document.getElementById('vulnDesc').value;
+      const likelihood = parseInt(document.getElementById('likelihood').value);
+      const impact = parseInt(document.getElementById('impact').value);
+      if (!name || !desc) { alert('Please fill in all fields'); return; }
+      allFindings.push({ name, category, desc, likelihood, impact, mitigation: 'Custom mitigation required' });
+      document.getElementById('vulnName').value = '';
+      document.getElementById('vulnDesc').value = '';
+      displayResults();
+      alert('Finding added successfully!');
+    }
+
+    function exportPDF() {
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF();
+      doc.setFontSize(18);
+      doc.text('OWASP Security Report', 20, 20);
+      doc.setFontSize(10);
+      doc.text('Generated: ' + new Date().toLocaleString(), 20, 30);
+      doc.text('Target: ' + document.getElementById('targetUrl').value, 20, 36);
+      let y = 50;
+      doc.setFontSize(14);
+      doc.text('Findings', 20, y); y += 10;
+      allFindings.forEach((f,i) => {
+        if (y > 270) { doc.addPage(); y = 20; }
+        const score = f.likelihood * f.impact;
+        const level = getRiskLevel(score);
+        doc.setFontSize(11);
+        doc.text(`${i+1}. ${f.name}`, 20, y); y += 6;
+        doc.setFontSize(9);
+        doc.text(`Risk: ${level.toUpperCase()} (${score}) | ${f.category}`, 25, y); y += 5;
+        const lines = doc.splitTextToSize(f.desc, 165);
+        doc.text(lines, 25, y); y += lines.length * 4 + 3;
+        doc.text('Mitigation: ' + f.mitigation, 25, y); y += 8;
+      });
+      doc.save('security_report.pdf');
+      alert('PDF exported successfully!');
+    }
+
+    function exportJSON() {
+      const data = { generated: new Date().toISOString(), target: document.getElementById('targetUrl').value, findings: allFindings };
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'security_report.json'; a.click();
+      alert('JSON exported successfully!');
+    }
+  </script>
+</body>
+</html>
